@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-649249-881275",
+    "timestamp": "2026-11-29T17:07:31.060Z",
+    "name": "Aiza A.Oswa",
+    "address": "Area 4 Extension, Panthers St., Sitio Veterans\nBrgy. Bagong Silangan\nQuezon City, Metro Manila\nPhilippines",
+    "phoneNumber": "+639089686008",
+    "email": "aizaoswa213@gmail.com",
+    "item": "Samsung Galaxy S26 Ultra (512 GB) - Titanium Violet",
+    "price": "$1,419.99",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-5V7C-3N9J-8K4R)",
+    "redeemCode": "AMZN-5V7C-3N9J-8K4R",
+    "dateStr": "Sunday, November 29, 2026",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered",
+    "expectedDelivery": "December 24 – December 29, 2026"
+  },
+  {
     "orderId": "114-209620-812437",
     "timestamp": "2026-11-29T05:07:44.022Z",
     "name": "Mae Liza Bani",
