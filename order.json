@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-223675-117245",
+    "timestamp": "2026-12-02T09:02:05.790Z",
+    "name": "Lilia Hartley",
+    "address": "62 Sto.domingo street holy spirit Quezon city  metro manila Philippines",
+    "phoneNumber": "+639975295078",
+    "email": "liliaacebuche8@gmail.com",
+    "item": "Samsung Galaxy S26 Ultra (256 GB) - Titanium Black",
+    "price": "$1,299.99",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-5V7C-3N9J-8K4R)",
+    "redeemCode": "AMZN-5V7C-3N9J-8K4R",
+    "dateStr": "Wednesday, December 2, 2026",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered",
+    "expectedDelivery": "December 27 – January 1, 2027"
+  },
+  {
     "orderId": "114-991853-586418",
     "orderDate": "Tuesday, December 1, 2026",
     "expectedDelivery": "December 21 – 26, 2026",
