@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-938024-252950",
+    "timestamp": "2026-12-12T05:51:26.527Z",
+    "name": "Ada Cellona",
+    "address": "Maunlad home block 7 lot 13 Sta Rita Guiguinto Bulacan",
+    "phoneNumber": "09627679798",
+    "email": "gclunas7@gmail.com",
+    "item": "Apple iPhone 18 Pro Max (1 TB) - Burgundy",
+    "price": "$2,299.00",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-8K3P-4M7W-9Y2L)",
+    "redeemCode": "AMZN-8K3P-4M7W-9Y2L",
+    "dateStr": "Saturday, December 12, 2026",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered",
+    "expectedDelivery": "January 6 – January 11, 2027"
+  },
+  {
     "orderId": "114-423267-326508",
     "timestamp": "2026-12-12T05:30:20.322Z",
     "name": "Ada Cellona",
