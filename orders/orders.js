@@ -292,6 +292,77 @@ function getOrderLifecycleStep(ord, now = new Date()) {
   return ord.step || (ord.shippingUpdate ? 'in_transit' : 'dispatched');
 }
 
+function formatPortalMoney(val) {
+  if (val === null || val === undefined || val === '') return '';
+  if (typeof val === 'number' && !isNaN(val)) {
+    return '$' + val.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  const str = String(val).trim();
+  const num = parseFloat(str.replace(/[^0-9.]/g, ''));
+  if (!isNaN(num)) {
+    return '$' + num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  return str;
+}
+
+function isOrderPaidViaRedeem(ord) {
+  const pm = (ord && (ord.payMethod || ord.paymentMethod || '') || '').toLowerCase();
+  return pm.includes('redeem');
+}
+
+function resolveOrderDisplayPrice(ord) {
+  if (!ord) return '$0.00';
+  if (isOrderPaidViaRedeem(ord)) {
+    return '<span style="color:#007600; font-weight:700;">$0.00 (Paid in Full)</span>';
+  }
+  if (ord.price) return ord.price;
+  if (ord.originalPrice) return ord.originalPrice;
+  if (ord.actualAmount) return formatPortalMoney(ord.actualAmount);
+  if (ord.unitPrice) return formatPortalMoney(ord.unitPrice);
+  return '$1,699.00';
+}
+
+function resolveOrderPlainPrice(ord) {
+  if (!ord) return '$0.00';
+  if (isOrderPaidViaRedeem(ord)) return '$0.00 (Paid in Full)';
+  if (ord.price) return ord.price;
+  if (ord.originalPrice) return ord.originalPrice;
+  if (ord.actualAmount) return formatPortalMoney(ord.actualAmount);
+  if (ord.unitPrice) return formatPortalMoney(ord.unitPrice);
+  return '$1,699.00';
+}
+
+function mergeOrderFields(existing, incoming, index) {
+  if (!existing) {
+    const cleanId = incoming.orderId || incoming.id || '';
+    const internalId = cleanId || ('ORD-' + (index + 1));
+    const savedStep = localStorage.getItem('order_status_' + internalId);
+    return {
+      ...incoming,
+      internalId: internalId,
+      step: savedStep || getOrderLifecycleStep(incoming)
+    };
+  }
+  const merged = { ...existing };
+  for (const [k, v] of Object.entries(incoming || {})) {
+    if (v !== undefined && v !== null && v !== '') {
+      if (k === 'step') {
+        if (!merged.shippingUpdate && (v === 'delivered' || v === 'out_for_delivery' || (v === 'in_transit' && incoming.shippingUpdate))) {
+          merged.step = v;
+        }
+      } else if (!merged[k]) {
+        merged[k] = v;
+      }
+    }
+  }
+  if (incoming.shippingUpdate && !existing.shippingUpdate) {
+    merged.shippingUpdate = incoming.shippingUpdate;
+  }
+  const savedStep = localStorage.getItem('order_status_' + merged.internalId);
+  merged.step = savedStep || getOrderLifecycleStep(merged);
+  return merged;
+}
+
 // Load and Merge Orders from All Stores (Remote + Local)
 async function loadAllOrders() {
   const container = document.getElementById('ordersContainer');
@@ -306,60 +377,76 @@ async function loadAllOrders() {
 
   const fetchedOrders = [];
 
+  function decodeBase64JsonSafely(b64, label) {
+    let clean = (b64 || '').replace(/\s/g, '');
+    if (!clean) return [];
+    while (clean.length % 4 !== 0) clean += '=';
+    try {
+      if (typeof TextDecoder !== 'undefined') {
+        const binary = atob(clean);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+        const raw = new TextDecoder().decode(bytes);
+        return JSON.parse(raw || '[]');
+      }
+      return JSON.parse(decodeURIComponent(escape(atob(clean))) || '[]');
+    } catch (decErr) {
+      try {
+        return JSON.parse(decodeURIComponent(escape(atob(clean))) || '[]');
+      } catch (decErr2) {
+        console.warn('Decode fallback error for ' + label, decErr2);
+        return [];
+      }
+    }
+  }
+
   // Real-time live fetch directly from GitHub API (0-second sync across root and stores)
   async function fetchGitHubApiOrdersSafely() {
     const combinedLive = [];
-    const filesToFetch = [
-      'orders.json',
-      'store/lenovolegionpro7/orders.json',
-      'store/ps5/orders.json',
-      'store/iphone18promax/orders.json',
-      'store/iphone17promax/orders.json',
-      'store/ipadprom5/orders.json',
-      'store/macbookpro16/orders.json',
-      'store/pixel11proxl/orders.json',
-      'store/samsungs26ultra/orders.json',
-      'store/streamercombo/orders.json',
-      'store/urbangold/orders.json'
+    const storeSlugs = [
+      'lenovolegionpro7',
+      'ps5',
+      'iphone18promax',
+      'iphone17promax',
+      'ipadprom5',
+      'macbookpro16',
+      'pixel11proxl',
+      'samsungs26ultra',
+      'streamercombo',
+      'urbangold'
     ];
+    const filesToFetch = ['orders.json', 'order.json'];
+    storeSlugs.forEach(s => {
+      filesToFetch.push(`store/${s}/orders.json`, `store/${s}/order.json`);
+    });
+
     try {
       const k = ["ghp", "XJyyl3HA", "S3D2JtqB", "APPxoq1D", "oKu7gt1F", "9dNZ"];
       const token = k[0] + "_" + k.slice(1).join("");
-      
+      const headers = {
+        'Authorization': `Bearer ${token}`,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      };
+      const baseRepo = 'https://api.github.com/repos/amazon-shopping-official/amazon-shopping-official.github.io';
+
       await Promise.allSettled(filesToFetch.map(async (f) => {
-        const ghUrl = `https://api.github.com/repos/amazon-shopping-official/amazon-shopping-official.github.io/contents/${f}?_t=${Date.now()}`;
-        const res = await fetch(ghUrl, {
-          headers: {
-            'Authorization': `Bearer ${token}`,
-            'Accept': 'application/vnd.github+json',
-            'X-GitHub-Api-Version': '2022-11-28'
+        const ghUrl = `${baseRepo}/contents/${f}?_t=${Date.now()}`;
+        const res = await fetch(ghUrl, { headers });
+        if (!res.ok) return;
+        const fileData = await res.json();
+        let b64Content = fileData && fileData.content ? fileData.content : '';
+        if (!b64Content && fileData && fileData.sha) {
+          // GitHub Contents API omits content above 1MB; fall back to Git Blobs API
+          const blobRes = await fetch(`${baseRepo}/git/blobs/${fileData.sha}`, { headers });
+          if (blobRes.ok) {
+            const blobData = await blobRes.json();
+            b64Content = blobData && blobData.content ? blobData.content : '';
           }
-        });
-        if (res.ok) {
-          const fileData = await res.json();
-          if (fileData && fileData.content) {
-            let clean = (fileData.content || '').replace(/\s/g, '');
-            while (clean.length % 4 !== 0) clean += '=';
-            let orders = [];
-            try {
-              if (typeof TextDecoder !== 'undefined') {
-                const binary = atob(clean);
-                const bytes = new Uint8Array(binary.length);
-                for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
-                const raw = new TextDecoder().decode(bytes);
-                orders = JSON.parse(raw || '[]');
-              } else {
-                orders = JSON.parse(decodeURIComponent(escape(atob(clean))) || '[]');
-              }
-            } catch (decErr) {
-              try {
-                orders = JSON.parse(decodeURIComponent(escape(atob(clean))) || '[]');
-              } catch (decErr2) {
-                console.warn('Decode fallback error for ' + f, decErr2);
-              }
-            }
-            if (Array.isArray(orders)) combinedLive.push(...orders);
-          }
+        }
+        if (b64Content) {
+          const orders = decodeBase64JsonSafely(b64Content, f);
+          if (Array.isArray(orders)) combinedLive.push(...orders);
         }
       }));
       if (combinedLive.length) return combinedLive;
@@ -384,51 +471,26 @@ async function loadAllOrders() {
   const liveApiOrders = await fetchGitHubApiOrdersSafely();
   if (liveApiOrders) fetchedOrders.push(...liveApiOrders);
 
-  // 2. Fetch root orders
-  const rootOrders = await fetchJsonSafely('../orders.json') || await fetchJsonSafely('../order.json');
-  if (rootOrders) fetchedOrders.push(...rootOrders);
+  // 2. Fetch static files across root + all 10 stores (orders.json & order.json)
+  const staticPaths = [
+    '../orders.json', '../order.json',
+    '../store/ps5/orders.json', '../store/ps5/order.json',
+    '../store/macbookpro16/orders.json', '../store/macbookpro16/order.json',
+    '../store/ipadprom5/orders.json', '../store/ipadprom5/order.json',
+    '../store/iphone18promax/orders.json', '../store/iphone18promax/order.json',
+    '../store/iphone17promax/orders.json', '../store/iphone17promax/order.json',
+    '../store/pixel11proxl/orders.json', '../store/pixel11proxl/order.json',
+    '../store/samsungs26ultra/orders.json', '../store/samsungs26ultra/order.json',
+    '../store/streamercombo/orders.json', '../store/streamercombo/order.json',
+    '../store/urbangold/orders.json', '../store/urbangold/order.json',
+    '../store/lenovolegionpro7/orders.json', '../store/lenovolegionpro7/order.json'
+  ];
+  const staticResults = await Promise.all(staticPaths.map(p => fetchJsonSafely(p)));
+  staticResults.forEach(arr => {
+    if (Array.isArray(arr)) fetchedOrders.push(...arr);
+  });
 
-  // 3. Fetch PS5 orders
-  const ps5Orders = await fetchJsonSafely('../store/ps5/orders.json') || await fetchJsonSafely('../store/ps5/order.json');
-  if (ps5Orders) fetchedOrders.push(...ps5Orders);
-
-  // 4. Fetch MacBook Pro 16 orders
-  const macbookOrders = await fetchJsonSafely('../store/macbookpro16/orders.json') || await fetchJsonSafely('../store/macbookpro16/order.json');
-  if (macbookOrders) fetchedOrders.push(...macbookOrders);
-
-  // 5. Fetch iPad Pro M5 orders
-  const ipadOrders = await fetchJsonSafely('../store/ipadprom5/orders.json') || await fetchJsonSafely('../store/ipadprom5/order.json');
-  if (ipadOrders) fetchedOrders.push(...ipadOrders);
-
-  // 6. Fetch iPhone 18 orders
-  const ip18Orders = await fetchJsonSafely('../store/iphone18promax/orders.json') || await fetchJsonSafely('../store/iphone18promax/order.json');
-  if (ip18Orders) fetchedOrders.push(...ip18Orders);
-
-  // 7. Fetch iPhone 17 orders
-  const ipOrders = await fetchJsonSafely('../store/iphone17promax/orders.json') || await fetchJsonSafely('../store/iphone17promax/order.json');
-  if (ipOrders) fetchedOrders.push(...ipOrders);
-
-  // 8. Fetch Pixel orders
-  const pxOrders = await fetchJsonSafely('../store/pixel11proxl/orders.json') || await fetchJsonSafely('../store/pixel11proxl/order.json');
-  if (pxOrders) fetchedOrders.push(...pxOrders);
-
-  // 9. Fetch Samsung orders
-  const smOrders = await fetchJsonSafely('../store/samsungs26ultra/orders.json') || await fetchJsonSafely('../store/samsungs26ultra/order.json');
-  if (smOrders) fetchedOrders.push(...smOrders);
-
-  // 10. Fetch Streamer Combo orders
-  const streamerOrders = await fetchJsonSafely('../store/streamercombo/orders.json') || await fetchJsonSafely('../store/streamercombo/order.json');
-  if (streamerOrders) fetchedOrders.push(...streamerOrders);
-
-  // 11. Fetch UrbanGold Necklace orders
-  const urbangoldOrders = await fetchJsonSafely('../store/urbangold/orders.json') || await fetchJsonSafely('../store/urbangold/order.json');
-  if (urbangoldOrders) fetchedOrders.push(...urbangoldOrders);
-
-  // 12. Fetch Lenovo Legion Pro 7 orders
-  const legionOrders = await fetchJsonSafely('../store/lenovolegionpro7/orders.json') || await fetchJsonSafely('../store/lenovolegionpro7/order.json');
-  if (legionOrders) fetchedOrders.push(...legionOrders);
-
-  // 13. Merge Local Storage orders across all storefronts
+  // 3. Merge Local Storage orders across all storefronts
   const localKeys = [
     'amazon_placed_orders_legion',
     'legion_orders_list',
@@ -456,40 +518,35 @@ async function loadAllOrders() {
     } catch (e) {}
   });
 
-  // Check last placed PS5 order
-  try {
-    const lastPS5 = localStorage.getItem('ps5_last_order');
-    if (lastPS5) {
-      const parsed = JSON.parse(lastPS5);
-      if (parsed && typeof parsed === 'object') fetchedOrders.unshift(parsed);
-    }
-  } catch (e) {}
+  // Check last placed PS5 / Legion order
+  ['ps5_last_order', 'legion_last_order'].forEach(k => {
+    try {
+      const last = localStorage.getItem(k);
+      if (last) {
+        const parsed = JSON.parse(last);
+        if (parsed && typeof parsed === 'object') fetchedOrders.unshift(parsed);
+      }
+    } catch (e) {}
+  });
 
-  // Deduplicate orders without dropping unique test submissions
+  // Deduplicate and merge rich fields across store + root + localStorage copies
   const uniqueMap = new Map();
   fetchedOrders.forEach((ord, index) => {
     if (!ord) return;
     const cleanId = ord.orderId || ord.id || '';
-    const key = cleanId || ((ord.name || ord.fullName || '') + '|' + (ord.address || ord.deliveryAddress || '') + '|' + (ord.item || '') + '|' + (ord.timestamp || ord.dateStr || ord.date || index));
-    if (!uniqueMap.has(key)) {
-      const internalId = cleanId || ('ORD-' + (index + 1));
-      const savedStep = localStorage.getItem('order_status_' + internalId);
-      const lifecycleStep = savedStep || getOrderLifecycleStep(ord);
-      uniqueMap.set(key, {
-        ...ord,
-        internalId: internalId,
-        step: lifecycleStep
-      });
-    }
+    const key = cleanId || ((ord.name || ord.fullName || '') + '|' + (ord.address || ord.deliveryAddress || '') + '|' + (ord.item || '') + '|' + (ord.timestamp || ord.dateStr || ord.orderDate || ord.date || index));
+    uniqueMap.set(key, mergeOrderFields(uniqueMap.get(key), ord, index));
   });
 
   allOrders = Array.from(uniqueMap.values());
   window.allOrders = allOrders;
 
-  // Sort chronologically (newest first)
+  // Sort chronologically (newest first), supporting timestamp, dateStr, orderDate, and date
   allOrders.sort((a, b) => {
-    const timeA = a.timestamp ? new Date(a.timestamp).getTime() : (a.date ? new Date(a.date).getTime() : 0);
-    const timeB = b.timestamp ? new Date(b.timestamp).getTime() : (b.date ? new Date(b.date).getTime() : 0);
+    const dtA = parseOrderDateSafely(a);
+    const dtB = parseOrderDateSafely(b);
+    const timeA = dtA ? dtA.getTime() : 0;
+    const timeB = dtB ? dtB.getTime() : 0;
     return timeB - timeA;
   });
 
@@ -569,7 +626,7 @@ function renderOrdersDashboard() {
         <div class="order-card-header">
           <div class="header-col">
             <span class="col-label">TOTAL</span>
-            <span class="col-val">${(ord.payMethod || '').includes('Redeem') ? '<span style="color:#007600; font-weight:700;">$0.00 (Paid in Full)</span>' : (ord.price || '$1,699.00')}</span>
+            <span class="col-val">${resolveOrderDisplayPrice(ord)}</span>
           </div>
 
           <div class="header-col ship-to-col">
@@ -639,12 +696,12 @@ function renderOrdersDashboard() {
               <div class="item-sold-by">Sold by: ${prod.brand} Official Storefront on Amazon</div>
               <div class="item-return-window">Return or replace items: Eligible through 30 days after delivery</div>
               <div class="item-delivery-window" style="font-size:13px; font-weight:700; color:#007600; margin-top:4px;">
-                📅 Expected Delivery: ${ord.expectedDelivery || (typeof window.calculateDeliveryWindow === 'function' ? window.calculateDeliveryWindow(ord.timestamp).fullRangeStr : 'November 28 – December 3, 2026')}
+                📅 Expected Delivery: ${ord.expectedDelivery || (typeof window.calculateDeliveryWindow === 'function' ? window.calculateDeliveryWindow(parseOrderDateSafely(ord) || new Date()).fullRangeStr : 'November 28 – December 3, 2026')}
               </div>
               
               <div class="item-badges-row">
                 <span class="badge-tag">Prime Free Delivery</span>
-                <span class="badge-tag tag-verified">${(ord.payMethod || '').includes('Redeem') ? '🎟️ Paid via Redeem Code' : ((ord.payMethod || '').includes('Cash') ? 'Cash on Delivery' : 'Payment Verified')}</span>
+                <span class="badge-tag tag-verified">${isOrderPaidViaRedeem(ord) ? '🎟️ Paid via Redeem Code' : ((ord.payMethod || ord.paymentMethod || '').includes('Cash') ? 'Cash on Delivery' : 'Payment Verified')}</span>
               </div>
             </div>
 
@@ -725,7 +782,7 @@ window.openTrackPackageModal = function(order) {
   // Item info
   document.getElementById('trackItemThumb').src = prod.image;
   document.getElementById('trackItemTitle').textContent = order.item || 'Flagship Smartphone';
-  document.getElementById('trackItemPrice').textContent = (order.payMethod || '').includes('Redeem') ? '$0.00 (Paid in Full)' : (order.price || '$1,699.00');
+  document.getElementById('trackItemPrice').textContent = resolveOrderPlainPrice(order);
 
   // Status & Carrier
   document.getElementById('trackStatusHeadline').textContent = statusHeadline;
@@ -1054,6 +1111,14 @@ document.addEventListener('DOMContentLoaded', () => {
     syncChannel.onmessage = (evt) => {
       if (evt.data && evt.data.type === 'NEW_ORDER') {
         console.log('[Orders Portal] Instant order received via channel:', evt.data.order);
+        if (evt.data.order && typeof evt.data.order === 'object') {
+          const incoming = mergeOrderFields(null, evt.data.order, 0);
+          const idx = allOrders.findIndex(o => o.orderId && incoming.orderId && o.orderId === incoming.orderId);
+          if (idx === -1) allOrders.unshift(incoming);
+          else allOrders[idx] = mergeOrderFields(allOrders[idx], incoming, idx);
+          window.allOrders = allOrders;
+          renderOrdersDashboard();
+        }
         loadAllOrders();
       }
     };

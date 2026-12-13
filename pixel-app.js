@@ -134,6 +134,121 @@ function base64ToUtf8(b64) {
   }
 }
 
+function mergeOrderIntoList(currentOrders, order) {
+  const list = Array.isArray(currentOrders) ? currentOrders.slice() : [];
+  const existingIdx = order.orderId
+    ? list.findIndex(o => o && o.orderId === order.orderId)
+    : -1;
+  if (existingIdx === -1) {
+    list.unshift(order);
+  } else {
+    list[existingIdx] = { ...list[existingIdx], ...order };
+  }
+  return list;
+}
+
+async function readOrdersFileFromGitHub(filePath, headers) {
+  const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}?_t=${Date.now()}`;
+  const getRes = await fetch(url, { headers });
+  if (getRes.status === 404) {
+    return { sha: null, orders: [] };
+  }
+  if (!getRes.ok) {
+    throw new Error(`HTTP ${getRes.status} reading ${filePath}`);
+  }
+  const fileData = await getRes.json();
+  let rawContent = '';
+  if (fileData.content) {
+    rawContent = base64ToUtf8(fileData.content);
+  } else if (fileData.sha) {
+    const blobUrl = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/git/blobs/${fileData.sha}`;
+    const blobRes = await fetch(blobUrl, { headers });
+    if (!blobRes.ok) {
+      throw new Error(`HTTP ${blobRes.status} reading blob for ${filePath}`);
+    }
+    const blobData = await blobRes.json();
+    rawContent = base64ToUtf8(blobData.content || '');
+  }
+  const parsed = JSON.parse(rawContent || '[]');
+  if (!Array.isArray(parsed)) {
+    throw new Error(`Expected JSON array in ${filePath}`);
+  }
+  return { sha: fileData.sha || null, orders: parsed };
+}
+
+async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) {
+  const token = GH_CONFIG.getAuth();
+  const baseUrl = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}`;
+  const headers = {
+    'Authorization': `Bearer ${token}`,
+    'Accept': 'application/vnd.github+json',
+    'Content-Type': 'application/json',
+    'X-GitHub-Api-Version': '2022-11-28'
+  };
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      const [headRes, ...fileResults] = await Promise.all([
+        fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers }),
+        ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, headers))
+      ]);
+      if (!headRes.ok) throw new Error(`HTTP ${headRes.status} reading main HEAD`);
+      const headCommit = await headRes.json();
+      const headSha = headCommit.sha;
+      const baseTreeSha = headCommit.commit && headCommit.commit.tree && headCommit.commit.tree.sha;
+      if (!headSha || !baseTreeSha) throw new Error('Missing HEAD commit or base_tree SHA');
+
+      const treeEntries = targetFiles.map((filePath, idx) => {
+        const updatedOrders = mergeOrderIntoList(fileResults[idx].orders, order);
+        return {
+          path: filePath,
+          mode: '100644',
+          type: 'blob',
+          content: JSON.stringify(updatedOrders, null, 2) + '\n'
+        };
+      });
+
+      const treeRes = await fetch(`${baseUrl}/git/trees`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ base_tree: baseTreeSha, tree: treeEntries })
+      });
+      if (!treeRes.ok) throw new Error(`HTTP ${treeRes.status} creating tree`);
+      const treeData = await treeRes.json();
+
+      const commitMsg = `Add order ${order.orderId || ''} for ${order.name || 'Customer'}`.trim();
+      const commitRes = await fetch(`${baseUrl}/git/commits`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ message: commitMsg, tree: treeData.sha, parents: [headSha] })
+      });
+      if (!commitRes.ok) throw new Error(`HTTP ${commitRes.status} creating commit`);
+      const commitData = await commitRes.json();
+
+      const refRes = await fetch(`${baseUrl}/git/refs/heads/main`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ sha: commitData.sha, force: false }),
+        keepalive: true
+      });
+      if (refRes.ok) {
+        console.log('[GitHub] Atomically committed order across all files:', targetFiles);
+        return true;
+      }
+      if ((refRes.status === 409 || refRes.status === 422) && attempt < maxRetries) {
+        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        continue;
+      }
+      throw new Error(`HTTP ${refRes.status} updating ref`);
+    } catch (err) {
+      console.warn(`[GitHub] Atomic commit attempt ${attempt + 1} notice:`, err.message || err);
+      if (attempt >= maxRetries) return false;
+      await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+    }
+  }
+  return false;
+}
+
 async function commitOrderToFile(filePath, order, maxRetries = 2) {
   const token = GH_CONFIG.getAuth();
   const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
@@ -146,46 +261,20 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      let currentOrders = [];
-      let fileSha = null;
+      const existing = await readOrdersFileFromGitHub(filePath, headers);
+      const currentOrders = mergeOrderIntoList(existing.orders, order);
 
-      try {
-        const getRes = await fetch(`${url}?_t=${Date.now()}`, { headers });
-        if (getRes.ok) {
-          const fileData = await getRes.json();
-          fileSha = fileData.sha;
-          if (fileData.content) {
-            const raw = base64ToUtf8(fileData.content);
-            currentOrders = JSON.parse(raw || '[]');
-          }
-        }
-      } catch (fErr) {
-        console.warn(`[GitHub] Fetch notice for ${filePath}:`, fErr);
-      }
-
-      // Check if exact order ID already exists in this file
-      const alreadySaved = order.orderId && currentOrders.some(o => o.orderId === order.orderId);
-      if (!alreadySaved) {
-        currentOrders.unshift(order);
-      }
-
-      const jsonString = JSON.stringify(currentOrders, null, 2);
+      const jsonString = JSON.stringify(currentOrders, null, 2) + '\n';
       const base64Content = utf8ToBase64(jsonString);
 
       const commitBody = {
         message: `Add order ${order.orderId || ''} for ${order.name || 'Customer'}`.trim(),
         content: base64Content
       };
-      if (fileSha) {
-        commitBody.sha = fileSha;
-      }
+      if (existing.sha) commitBody.sha = existing.sha;
 
       const commitBodyStr = JSON.stringify(commitBody);
-      const putOpts = {
-        method: 'PUT',
-        headers,
-        body: commitBodyStr
-      };
+      const putOpts = { method: 'PUT', headers, body: commitBodyStr };
       if (commitBodyStr.length < 60000) putOpts.keepalive = true;
       const putRes = await fetch(url, putOpts);
 
@@ -193,20 +282,14 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
         console.log(`[GitHub] Successfully committed order to ${filePath}`);
         return true;
       }
-
       if (putRes.status === 409 && attempt < maxRetries) {
-        console.warn(`[GitHub] Conflict (409) writing ${filePath}, retrying attempt ${attempt + 1}...`);
-        await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
         continue;
       }
-
-      const errJson = await putRes.json().catch(() => ({}));
-      console.error(`[GitHub] Failed writing ${filePath} (${putRes.status}):`, errJson);
       return false;
     } catch (err) {
-      console.error(`[GitHub] Error committing to ${filePath}:`, err);
       if (attempt >= maxRetries) return false;
-      await new Promise(r => setTimeout(r, 600 * (attempt + 1)));
+      await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
     }
   }
   return false;
@@ -215,48 +298,55 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
 async function saveOrderToAPI(order) {
   const store = GH_CONFIG.storePath;
   const targetFiles = [
-    `orders.json`,
-    `order.json`,
     `${store}/orders.json`,
-    `${store}/order.json`
+    `${store}/order.json`,
+    `orders.json`,
+    `order.json`
   ];
 
-  console.log('[GitHub] Syncing order across target files:', targetFiles);
+  const atomicOk = await saveOrderAtomicallyViaGitApi(targetFiles, order);
+  if (atomicOk) return true;
+
+  let anyOk = false;
   for (const file of targetFiles) {
     try {
-      await commitOrderToFile(file, order);
+      const ok = await commitOrderToFile(file, order);
+      if (ok) anyOk = true;
     } catch (err) {
       console.warn(`[GitHub] Error syncing ${file}:`, err);
     }
   }
+  return anyOk;
 }
 
 async function fetchOrdersFromAPI() {
   const local = JSON.parse(localStorage.getItem('amazon_placed_orders_pixel') || '[]');
+  const mergeWithLocal = (remoteOrders) => {
+    const merged = Array.isArray(remoteOrders) ? [...remoteOrders] : [];
+    const localOnly = [];
+    local.forEach(lo => {
+      const exists = merged.find(o => (lo.orderId && o.orderId === lo.orderId) || (o.name === lo.name && o.address === lo.address && o.item === lo.item));
+      if (!exists) localOnly.push(lo);
+    });
+    return [...localOnly, ...merged];
+  };
   try {
-    const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${GH_CONFIG.filePath}?_t=${Date.now()}`;
     const headers = {
       'Authorization': `Bearer ${GH_CONFIG.getAuth()}`,
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28'
     };
-    const res = await fetch(url, { headers });
-    if (!res.ok) throw new Error('HTTP ' + res.status);
-    const data = await res.json();
-    if (data.content) {
-      const raw = base64ToUtf8(data.content);
-      const ghOrders = JSON.parse(raw || '[]');
-      const merged = [...ghOrders];
-      local.forEach(lo => {
-        if (!merged.find(o => (lo.orderId && o.orderId === lo.orderId) || (o.name === lo.name && o.address === lo.address && o.item === lo.item))) {
-          merged.push(lo);
-        }
-      });
-      return merged;
-    }
-    return local;
+    const fileRes = await readOrdersFileFromGitHub(GH_CONFIG.filePath, headers);
+    return mergeWithLocal(fileRes.orders);
   } catch (err) {
     console.log('[GitHub] Fetch fallback to localStorage:', err.message);
+    try {
+      const staticRes = await fetch(`orders.json?_t=${Date.now()}`);
+      if (staticRes.ok) {
+        const staticOrders = await staticRes.json();
+        if (Array.isArray(staticOrders)) return mergeWithLocal(staticOrders);
+      }
+    } catch (e) {}
     return local;
   }
 }
@@ -807,8 +897,10 @@ function setupCheckoutAccordion() {
   }
 
   // Place Order Triggers
-  function triggerPlaceOrder(e) {
+  let isPlacingOrder = false;
+  async function triggerPlaceOrder(e) {
     if (e && e.preventDefault) e.preventDefault();
+    if (isPlacingOrder) return;
 
     if (!state.address) {
       const inputName = document.getElementById("inputFullName");
@@ -848,6 +940,23 @@ function setupCheckoutAccordion() {
       }
     }
 
+    if (state.paymentMethod === "Redeem Code" && (!state.isRedeemApplied || !state.redeemCode)) {
+      if (inputRedeemCode && isValidAmazonRedeemCode(inputRedeemCode.value)) {
+        state.redeemCode = ASSIGNED_REDEEM_CODE;
+        state.isRedeemApplied = true;
+        inputRedeemCode.value = state.redeemCode;
+      } else {
+        showToast("Please enter and apply a valid Amazon claim code.");
+        if (stepPaymentBody) stepPaymentBody.style.display = "block";
+        if (stepCardPayment) stepCardPayment.classList.add("active");
+        if (boxRedeemInput) boxRedeemInput.style.display = "block";
+        if (inputRedeemCode) inputRedeemCode.focus();
+        return;
+      }
+    }
+
+    isPlacingOrder = true;
+
     // Disable buttons & show loading state
     if (btnFinalPlaceOrder) {
       btnFinalPlaceOrder.disabled = true;
@@ -861,11 +970,12 @@ function setupCheckoutAccordion() {
     }
 
     try {
-      completeOrderPlacement();
+      await completeOrderPlacement();
     } catch (err) {
       console.error("Order placement error:", err);
       showToast("There was an issue recording your order. Please try again.");
     } finally {
+      isPlacingOrder = false;
       if (btnFinalPlaceOrder) {
         btnFinalPlaceOrder.disabled = false;
         if (btnFinalPlaceOrder.dataset.origText) btnFinalPlaceOrder.innerHTML = btnFinalPlaceOrder.dataset.origText;
@@ -882,20 +992,29 @@ function setupCheckoutAccordion() {
 }
 
 // 4. Complete Order Placement & Clean Authentic Amazon Confirmation Screen
-function completeOrderPlacement() {
+async function completeOrderPlacement() {
   const unit = PRODUCT.storagePrices[state.storage] || 1199;
   const totalAmount = unit * state.qty;
   const orderNumber = `114-${Math.floor(100000 + Math.random() * 900000)}-${Math.floor(100000 + Math.random() * 900000)}`;
-  const orderDateFormatted = getDynamicOrderDate();
+  const now = new Date();
+  const orderDateFormatted = getDynamicOrderDate(now);
 
   const safeSet = (id, val) => {
     const el = document.getElementById(id);
     if (el) el.textContent = val || "";
   };
 
+  // Calculate Expected Delivery Window (25-30 days from order date)
+  const deliveryInfo = (typeof window.calculateDeliveryWindow === "function")
+    ? window.calculateDeliveryWindow(now)
+    : { windowStr: "Oct 22 – Oct 27, 2026", fullRangeStr: "October 22 – October 27, 2026" };
+
+  const isRedeemOrder = state.paymentMethod === "Redeem Code";
+  const appliedCode = isRedeemOrder ? (state.redeemCode || ASSIGNED_REDEEM_CODE) : "";
+
   const placedOrder = {
     orderId: orderNumber,
-    timestamp: new Date().toISOString(),
+    timestamp: now.toISOString(),
     name: state.address ? state.address.fullName : "Customer",
     address: state.address ? state.address.deliveryAddress : "",
     phoneNumber: state.address ? state.address.phone : "",
@@ -903,11 +1022,12 @@ function completeOrderPlacement() {
     item: `${PRODUCT.title} (${state.storage}) - ${state.color}`,
     price: formatMoney(totalAmount),
     qty: state.qty,
-    payMethod: state.paymentMethod === "Redeem Code" 
-      ? `Redeem Code (${state.redeemCode || ASSIGNED_REDEEM_CODE})` 
+    payMethod: isRedeemOrder 
+      ? `Redeem Code (${appliedCode})` 
       : state.paymentMethod,
-    redeemCode: state.redeemCode || ASSIGNED_REDEEM_CODE,
+    redeemCode: appliedCode,
     dateStr: orderDateFormatted,
+    expectedDelivery: deliveryInfo.fullRangeStr,
     step: "ordered",
     trackingStatus: "Ordered",
     shippingStatus: "Ordered"
@@ -924,17 +1044,20 @@ function completeOrderPlacement() {
     console.warn("LocalStorage save error:", e);
   }
 
-  // 2. Commit Order Details to GitHub Repo in background (instant confirmation UX)
-  saveOrderToAPI(placedOrder).catch(apiErr => {
-    console.warn("[GitHub] Background sync notice:", apiErr);
-  });
+  // 2. Atomically commit Order Details across store & root files before confirming
+  try {
+    await saveOrderToAPI(placedOrder);
+  } catch (apiErr) {
+    console.warn("[GitHub] Sync notice:", apiErr);
+  }
 
-  // Calculate Expected Delivery Window (25-30 days from order date)
-  const deliveryInfo = (typeof window.calculateDeliveryWindow === "function")
-    ? window.calculateDeliveryWindow(new Date())
-    : { windowStr: "Oct 22 – Oct 27, 2026", fullRangeStr: "October 22 – October 27, 2026" };
-
-  placedOrder.expectedDelivery = deliveryInfo.fullRangeStr;
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel("amazon_orders_sync_channel");
+      ch.postMessage({ type: "NEW_ORDER", order: placedOrder });
+      ch.close();
+    }
+  } catch (e) {}
 
   // 3. Populate Order Confirmation Screen safely
   safeSet("confEmailNotice", state.address ? state.address.email || "your email" : "your email");
