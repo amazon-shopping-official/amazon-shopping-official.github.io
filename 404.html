@@ -8,6 +8,10 @@
       var path = (window.location.pathname || "").toLowerCase();
       if (path.includes("order") || path.includes("track")) {
         window.location.replace("/orders/" + window.location.search + window.location.hash);
+      } else if (path.includes("ps5") || path.includes("playstation")) {
+        window.location.replace("/store/ps5/" + window.location.search + window.location.hash);
+      } else if (path.includes("legion") || path.includes("lenovo")) {
+        window.location.replace("/store/lenovolegionpro7/" + window.location.search + window.location.hash);
       } else if (path.includes("gold") || path.includes("necklace") || path.includes("urban")) {
         window.location.replace("/store/urbangold/" + window.location.search + window.location.hash);
       } else if (path.includes("streamer") || path.includes("combo")) {
@@ -34,6 +38,7 @@
 <body style="font-family: Arial, sans-serif; text-align: center; padding: 40px; color: #0f1111;">
   <p>Redirecting to store...</p>
   <p>
+    <a href="/store/ps5/" style="color: #2162a1; font-weight: bold; text-decoration: none; margin-right: 15px;">Sony PlayStation 5</a>
     <a href="/store/macbookpro16/" style="color: #2162a1; font-weight: bold; text-decoration: none; margin-right: 15px;">Apple MacBook Pro 16</a>
     <a href="/store/ipadprom5/" style="color: #2162a1; font-weight: bold; text-decoration: none; margin-right: 15px;">Apple iPad Pro (M5)</a>
     <a href="/store/iphone18promax/" style="color: #2162a1; font-weight: bold; text-decoration: none; margin-right: 15px;">Apple iPhone 18 Pro Max</a>

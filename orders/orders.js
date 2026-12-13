@@ -37,12 +37,23 @@ function resolveProductDetails(itemTitle = '') {
   const isPS5 = lower.includes('ps5') || lower.includes('playstation') || lower.includes('dualsense');
   if (isPS5) {
     let ps5Img = '../images/ps5/ps5-pro-front.jpg';
-    if (title.includes('Teal')) ps5Img = '../images/ps5/controller-chroma-teal.png';
-    else if (title.includes('Indigo')) ps5Img = '../images/ps5/controller-chroma-indigo.png';
-    else if (title.includes('Pearl')) ps5Img = '../images/ps5/controller-chroma-pearl.png';
-    else if (title.includes('Midnight Black') || title.includes('Black')) ps5Img = '../images/ps5/cover-midnight-black.png';
-    else if (title.includes('Accessories') || title.includes('Bundle')) ps5Img = '../images/ps5/ps5-pro-vertical-bundle.jpg';
-    else if (title.includes('Slim Disc')) ps5Img = '../images/ps5/ps5-disc-console.png';
+    if (lower.includes('chroma teal') || lower.includes('teal')) ps5Img = '../images/ps5/cover-chroma-teal.png';
+    else if (lower.includes('chroma indigo') || lower.includes('indigo')) ps5Img = '../images/ps5/cover-chroma-indigo.png';
+    else if (lower.includes('chroma pearl') || lower.includes('pearl')) ps5Img = '../images/ps5/cover-chroma-pearl.png';
+    else if (lower.includes('volcanic red')) ps5Img = '../images/ps5/cover-volcanic-red.png';
+    else if (lower.includes('cobalt blue')) ps5Img = '../images/ps5/cover-cobalt-blue.png';
+    else if (lower.includes('sterling silver')) ps5Img = '../images/ps5/cover-sterling-silver.png';
+    else if (lower.includes('cosmic red')) ps5Img = '../images/ps5/cover-cosmic-red.png';
+    else if (lower.includes('nova pink')) ps5Img = '../images/ps5/cover-nova-pink.png';
+    else if (lower.includes('starlight blue')) ps5Img = '../images/ps5/cover-starlight-blue.png';
+    else if (lower.includes('galactic purple')) ps5Img = '../images/ps5/cover-galactic-purple.png';
+    else if (lower.includes('camo')) ps5Img = '../images/ps5/cover-gray-camouflage.png';
+    else if (lower.includes('midnight black')) ps5Img = '../images/ps5/cover-midnight-black.png';
+    else if (lower.includes('accessories') || lower.includes('bundle')) ps5Img = '../images/ps5/accessories-bundle-hero.png';
+    else if (lower.includes('slim disc')) ps5Img = '../images/ps5/ps5-slim-disc-box.png';
+    else if (lower.includes('slim digital')) ps5Img = '../images/ps5/ps5-slim-digital-box.png';
+    else if (lower.includes('classic disc')) ps5Img = '../images/ps5/ps5-disc-console.png';
+    else if (lower.includes('classic digital')) ps5Img = '../images/ps5/ps5-consoles-family.png';
 
     return {
       image: ps5Img,

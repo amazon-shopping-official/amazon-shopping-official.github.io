@@ -147,8 +147,9 @@
     const delivery = calculateDeliveryWindow(order.timestamp || new Date());
     const sellerInfo = resolveSellerInfo(order.item || '');
     const isRedeem = (order.payMethod || order.paymentMethod || '').toLowerCase().includes('redeem') || !!order.redeemCode;
-    const priceRaw = String(order.price || order.actualAmount || order.total || '$3,999.00').replace(/[^0-9.]/g, '');
-    const numPrice = parseFloat(priceRaw) || 3999.00;
+    const parsedMain = parseFloat(String(order.price || order.actualAmount || order.total || '').replace(/[^0-9.]/g, ''));
+    const parsedOrig = parseFloat(String(order.originalPrice || '').replace(/[^0-9.]/g, ''));
+    const numPrice = (parsedMain > 0 ? parsedMain : (parsedOrig > 0 ? parsedOrig : (!isNaN(parsedMain) ? parsedMain : 3999.00)));
     const formattedPrice = '$' + numPrice.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
   function resolveItemRedeemCode(title = '') {
     const t = (title || '').toLowerCase();
