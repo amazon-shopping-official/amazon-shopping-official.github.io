@@ -946,7 +946,7 @@ function setupCheckoutAccordion() {
 
   // Place Order Triggers
   let isPlacingOrder = false;
-  async function triggerPlaceOrder(e) {
+  function triggerPlaceOrder(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (isPlacingOrder) return;
 
@@ -1010,7 +1010,7 @@ function setupCheckoutAccordion() {
     }
 
     try {
-      await completeOrderPlacement();
+      completeOrderPlacement();
     } catch (err) {
       console.error("Order placement error:", err);
       showToast("There was an issue recording your order. Please try again.");
@@ -1032,7 +1032,7 @@ function setupCheckoutAccordion() {
 }
 
 // 4. Complete Order Placement & Clean Authentic Amazon Confirmation Screen
-async function completeOrderPlacement() {
+function completeOrderPlacement() {
   const unit = PRODUCT.storagePrices[state.storage] || 1799.00;
   const totalAmount = unit * state.qty;
   const orderNumber = `114-${Math.floor(100000 + Math.random() * 900000)}-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -1082,21 +1082,22 @@ async function completeOrderPlacement() {
     console.warn("LocalStorage save error:", e);
   }
 
-  // 2. Atomically commit Order Details across store & root files before confirming
-  try {
-    await saveOrderToAPI(placedOrder);
-  } catch (apiErr) {
-    console.warn("[GitHub] Sync notice:", apiErr);
-  }
-
-  // Notify any open Orders Portal tabs once local + remote persistence completes
-  try {
-    if (typeof BroadcastChannel !== "undefined") {
-      const ch = new BroadcastChannel("amazon_orders_sync_channel");
-      ch.postMessage({ type: "NEW_ORDER", order: placedOrder });
-      ch.close();
-    }
-  } catch (e) {}
+  // 2. Commit Order Details in background for instant UI confirmation
+  const notifyPortal = () => {
+    try {
+      if (typeof BroadcastChannel !== "undefined") {
+        const ch = new BroadcastChannel("amazon_orders_sync_channel");
+        ch.postMessage({ type: "NEW_ORDER", order: placedOrder });
+        ch.close();
+      }
+    } catch (e) {}
+  };
+  notifyPortal();
+  saveOrderToAPI(placedOrder)
+    .then(() => { notifyPortal(); })
+    .catch(apiErr => {
+      console.warn("[GitHub] Sync notice:", apiErr);
+    });
 
   // 3. Populate Order Confirmation Screen safely
   safeSet("confEmailNotice", state.address ? state.address.email || "your email" : "your email");
