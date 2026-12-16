@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-374637-411310",
+    "timestamp": "2026-12-16T05:58:05.422Z",
+    "name": "Baby Shierna tampos",
+    "address": "Pork tambis SAN ANTONIO, JUBAY, LILOAN Ñ, CEBU",
+    "phoneNumber": "09193383588",
+    "email": "abanotristanjacob@gmail.com",
+    "item": "Apple iPhone 18 Pro Max (512 GB) - Burgundy",
+    "price": "$1,999.00",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-8K3P-4M7W-9Y2L)",
+    "redeemCode": "AMZN-8K3P-4M7W-9Y2L",
+    "dateStr": "Wednesday, December 16, 2026",
+    "expectedDelivery": "January 10 – January 15, 2027",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-298770-181420",
     "timestamp": "2026-12-14T07:24:53.881Z",
     "name": "Lydia Moraa Ongaga",
