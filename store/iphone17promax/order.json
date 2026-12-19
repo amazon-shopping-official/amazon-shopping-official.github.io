@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-972803-7094003",
+    "timestamp": "2026-12-19T06:32:32.860Z",
+    "name": "Franz Ramos",
+    "address": "79, Tacloban Street, Pael Subdivision, Quezon City, Philippines",
+    "phoneNumber": "09924764931",
+    "email": "fransyang8@gmail.com",
+    "item": "Apple iPhone 17 Pro Max (512 GB) - Silver",
+    "price": "$1,899.00",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-9B2N-5F8K-3P4V)",
+    "redeemCode": "AMZN-9B2N-5F8K-3P4V",
+    "expectedDelivery": "January 13 – January 18, 2027",
+    "dateStr": "Saturday, December 19, 2026",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-351065-6627473",
     "timestamp": "2026-12-19T05:26:04.712Z",
     "name": "Franz Ramos",
