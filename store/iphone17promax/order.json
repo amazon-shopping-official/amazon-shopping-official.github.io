@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-351065-6627473",
+    "timestamp": "2026-12-19T05:26:04.712Z",
+    "name": "Franz Ramos",
+    "address": "79, tacloban street, pael subdivision, quezon city, Philippines",
+    "phoneNumber": "09924764931",
+    "email": "fransyang8@gmail.com",
+    "item": "Apple iPhone 17 Pro Max (512 GB) - Deep Blue",
+    "price": "$1,899.00",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-9B2N-5F8K-3P4V)",
+    "redeemCode": "AMZN-9B2N-5F8K-3P4V",
+    "expectedDelivery": "January 13 – January 18, 2027",
+    "dateStr": "Saturday, December 19, 2026",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-201706-4889402",
     "timestamp": "2026-11-12T11:55:04.686Z",
     "name": "Rhenalyn pagsibigan",
