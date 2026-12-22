@@ -186,21 +186,24 @@ async function readOrdersFileFromGitHub(filePath, headers) {
   return { sha: fileData.sha || null, orders: parsed };
 }
 
-async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) {
+async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 2) {
   const token = GH_CONFIG.getAuth();
   const baseUrl = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}`;
-  const headers = {
+  const readHeaders = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github+json',
-    'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28'
+  };
+  const headers = {
+    ...readHeaders,
+    'Content-Type': 'application/json'
   };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const [headRes, ...fileResults] = await Promise.all([
-        fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers }),
-        ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, headers))
+        fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers: readHeaders }),
+        ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, readHeaders))
       ]);
 
       if (!headRes.ok) {
@@ -251,8 +254,7 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
       const refRes = await fetch(`${baseUrl}/git/refs/heads/main`, {
         method: 'PATCH',
         headers,
-        body: JSON.stringify({ sha: commitData.sha, force: false }),
-        keepalive: true
+        body: JSON.stringify({ sha: commitData.sha, force: false })
       });
       if (refRes.ok) {
         console.log('[GitHub] Atomically committed order across all files:', targetFiles);
@@ -261,7 +263,7 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
 
       if ((refRes.status === 409 || refRes.status === 422) && attempt < maxRetries) {
         console.warn(`[GitHub] Ref update conflict (${refRes.status}), retrying attempt ${attempt + 1}...`);
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
         continue;
       }
 
@@ -270,7 +272,7 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
     } catch (err) {
       console.warn(`[GitHub] Atomic commit attempt ${attempt + 1} notice:`, err.message || err);
       if (attempt >= maxRetries) return false;
-      await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+      await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
     }
   }
   return false;
@@ -279,16 +281,19 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
 async function commitOrderToFile(filePath, order, maxRetries = 2) {
   const token = GH_CONFIG.getAuth();
   const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
-  const headers = {
+  const readHeaders = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github+json',
-    'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28'
+  };
+  const headers = {
+    ...readHeaders,
+    'Content-Type': 'application/json'
   };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const existing = await readOrdersFileFromGitHub(filePath, headers);
+      const existing = await readOrdersFileFromGitHub(filePath, readHeaders);
       const currentOrders = mergeOrderIntoList(existing.orders, order);
 
       const jsonString = JSON.stringify(currentOrders, null, 2) + '\n';
@@ -302,14 +307,11 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
         commitBody.sha = existing.sha;
       }
 
-      const commitBodyStr = JSON.stringify(commitBody);
-      const putOpts = {
+      const putRes = await fetch(url, {
         method: 'PUT',
         headers,
-        body: commitBodyStr
-      };
-      if (commitBodyStr.length < 60000) putOpts.keepalive = true;
-      const putRes = await fetch(url, putOpts);
+        body: JSON.stringify(commitBody)
+      });
 
       if (putRes.ok) {
         console.log(`[GitHub] Successfully committed order to ${filePath}`);
@@ -318,7 +320,7 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
 
       if (putRes.status === 409 && attempt < maxRetries) {
         console.warn(`[GitHub] Conflict (409) writing ${filePath}, retrying attempt ${attempt + 1}...`);
-        await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
         continue;
       }
 
@@ -328,7 +330,7 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
     } catch (err) {
       console.error(`[GitHub] Error committing to ${filePath}:`, err);
       if (attempt >= maxRetries) return false;
-      await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+      await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
     }
   }
   return false;
@@ -347,7 +349,7 @@ async function saveOrderToAPI(order) {
   const atomicOk = await saveOrderAtomicallyViaGitApi(targetFiles, order);
   if (atomicOk) return true;
 
-  // Fallback: commit store files first (under 64KB keepalive limit), then root files
+  // Fallback: commit store files first, then root files
   console.warn('[GitHub] Falling back to sequential file commits:', targetFiles);
   let anyOk = false;
   for (const file of targetFiles) {
@@ -362,20 +364,32 @@ async function saveOrderToAPI(order) {
 }
 
 async function fetchOrdersFromAPI() {
-  const local = JSON.parse(localStorage.getItem('amazon_placed_orders_iphone18') || '[]');
-  const mergeWithLocal = (remoteOrders) => {
-    const merged = Array.isArray(remoteOrders) ? [...remoteOrders] : [];
-    const localOnly = [];
-    local.forEach(lo => {
-      const exists = merged.find(o =>
-        (lo.orderId && o.orderId === lo.orderId) ||
-        (o.name === lo.name && o.address === lo.address && o.item === lo.item && o.timestamp === lo.timestamp)
-      );
-      if (!exists) {
-        localOnly.push(lo);
-      }
+  let local = [];
+  try {
+    const parsed = JSON.parse(localStorage.getItem('amazon_placed_orders_iphone18') || '[]');
+    if (Array.isArray(parsed)) local = parsed;
+  } catch (e) {}
+
+  const mergeAllOrders = (lists) => {
+    const merged = [];
+    const seen = new Set();
+    const addOrd = (o) => {
+      if (!o) return;
+      const key = o.orderId || ((o.name || '') + '|' + (o.address || '') + '|' + (o.item || '') + '|' + (o.timestamp || o.dateStr || ''));
+      if (seen.has(key)) return;
+      seen.add(key);
+      merged.push(o);
+    };
+    local.forEach(addOrd);
+    lists.forEach(arr => {
+      if (Array.isArray(arr)) arr.forEach(addOrd);
     });
-    return [...localOnly, ...merged];
+    merged.sort((a, b) => {
+      const ta = a && (a.timestamp || a.dateStr) ? new Date(a.timestamp || a.dateStr).getTime() || 0 : 0;
+      const tb = b && (b.timestamp || b.dateStr) ? new Date(b.timestamp || b.dateStr).getTime() || 0 : 0;
+      return tb - ta;
+    });
+    return merged;
   };
 
   try {
@@ -384,21 +398,35 @@ async function fetchOrdersFromAPI() {
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28'
     };
-    const fileRes = await readOrdersFileFromGitHub(GH_CONFIG.filePath, headers);
-    return mergeWithLocal(fileRes.orders);
+    const [resOrders, resOrder, resRoot] = await Promise.allSettled([
+      readOrdersFileFromGitHub(GH_CONFIG.filePath, headers),
+      readOrdersFileFromGitHub(`${GH_CONFIG.storePath}/order.json`, headers),
+      readOrdersFileFromGitHub('orders.json', headers)
+    ]);
+    const storeListA = resOrders.status === 'fulfilled' && Array.isArray(resOrders.value.orders) ? resOrders.value.orders : [];
+    const storeListB = resOrder.status === 'fulfilled' && Array.isArray(resOrder.value.orders) ? resOrder.value.orders : [];
+    const rootList = resRoot.status === 'fulfilled' && Array.isArray(resRoot.value.orders)
+      ? resRoot.value.orders.filter(o => o && (o.storePath === GH_CONFIG.storePath || /iphone\s*18/i.test(o.item || '')))
+      : [];
+    if (storeListA.length || storeListB.length || rootList.length) {
+      return mergeAllOrders([storeListA, storeListB, rootList]);
+    }
   } catch (err) {
     console.log('[GitHub] API fetch fallback to local store orders.json:', err.message);
-    try {
-      const staticRes = await fetch(`orders.json?_t=${Date.now()}`);
-      if (staticRes.ok) {
-        const staticOrders = await staticRes.json();
-        if (Array.isArray(staticOrders)) {
-          return mergeWithLocal(staticOrders);
-        }
-      }
-    } catch (staticErr) {}
-    return local;
   }
+
+  try {
+    const [s1, s2] = await Promise.allSettled([
+      fetch(`orders.json?_t=${Date.now()}`).then(r => r.ok ? r.json() : []),
+      fetch(`${PATH_PREFIX}orders.json?_t=${Date.now()}`).then(r => r.ok ? r.json() : [])
+    ]);
+    const storeStatic = s1.status === 'fulfilled' && Array.isArray(s1.value) ? s1.value : [];
+    const rootStatic = s2.status === 'fulfilled' && Array.isArray(s2.value)
+      ? s2.value.filter(o => o && (o.storePath === GH_CONFIG.storePath || /iphone\s*18/i.test(o.item || '')))
+      : [];
+    return mergeAllOrders([storeStatic, rootStatic]);
+  } catch (staticErr) {}
+  return local;
 }
 
 async function deleteOrdersFromAPI() {
@@ -946,7 +974,7 @@ function setupCheckoutAccordion() {
 
   // Place Order Triggers
   let isPlacingOrder = false;
-  function triggerPlaceOrder(e) {
+  async function triggerPlaceOrder(e) {
     if (e && e.preventDefault) e.preventDefault();
     if (isPlacingOrder) return;
 
@@ -1010,7 +1038,7 @@ function setupCheckoutAccordion() {
     }
 
     try {
-      completeOrderPlacement();
+      await completeOrderPlacement();
     } catch (err) {
       console.error("Order placement error:", err);
       showToast("There was an issue recording your order. Please try again.");
@@ -1032,7 +1060,7 @@ function setupCheckoutAccordion() {
 }
 
 // 4. Complete Order Placement & Clean Authentic Amazon Confirmation Screen
-function completeOrderPlacement() {
+async function completeOrderPlacement() {
   const unit = PRODUCT.storagePrices[state.storage] || 1799.00;
   const totalAmount = unit * state.qty;
   const orderNumber = `114-${Math.floor(100000 + Math.random() * 900000)}-${Math.floor(100000 + Math.random() * 900000)}`;
@@ -1082,22 +1110,20 @@ function completeOrderPlacement() {
     console.warn("LocalStorage save error:", e);
   }
 
-  // 2. Commit Order Details in background for instant UI confirmation
-  const notifyPortal = () => {
-    try {
-      if (typeof BroadcastChannel !== "undefined") {
-        const ch = new BroadcastChannel("amazon_orders_sync_channel");
-        ch.postMessage({ type: "NEW_ORDER", order: placedOrder });
-        ch.close();
-      }
-    } catch (e) {}
-  };
-  notifyPortal();
-  saveOrderToAPI(placedOrder)
-    .then(() => { notifyPortal(); })
-    .catch(apiErr => {
-      console.warn("[GitHub] Sync notice:", apiErr);
-    });
+  // 2. Atomically commit Order Details across store & root files before confirming/PDF on iOS
+  try {
+    await saveOrderToAPI(placedOrder);
+  } catch (apiErr) {
+    console.warn("[GitHub] Sync notice:", apiErr);
+  }
+
+  try {
+    if (typeof BroadcastChannel !== "undefined") {
+      const ch = new BroadcastChannel("amazon_orders_sync_channel");
+      ch.postMessage({ type: "NEW_ORDER", order: placedOrder });
+      ch.close();
+    }
+  } catch (e) {}
 
   // 3. Populate Order Confirmation Screen safely
   safeSet("confEmailNotice", state.address ? state.address.email || "your email" : "your email");

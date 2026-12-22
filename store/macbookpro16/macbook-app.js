@@ -228,21 +228,24 @@ async function readOrdersFileFromGitHub(filePath, headers) {
   return { sha: fileData.sha || null, orders: parsed };
 }
 
-async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) {
+async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 2) {
   const token = GH_CONFIG.getAuth();
   const baseUrl = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}`;
-  const headers = {
+  const readHeaders = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github+json',
-    'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28'
+  };
+  const headers = {
+    ...readHeaders,
+    'Content-Type': 'application/json'
   };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
       const [headRes, ...fileResults] = await Promise.all([
-        fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers }),
-        ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, headers))
+        fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers: readHeaders }),
+        ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, readHeaders))
       ]);
       if (!headRes.ok) throw new Error(`HTTP ${headRes.status} reading main HEAD`);
       const headCommit = await headRes.json();
@@ -280,22 +283,21 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
       const refRes = await fetch(`${baseUrl}/git/refs/heads/main`, {
         method: 'PATCH',
         headers,
-        body: JSON.stringify({ sha: commitData.sha, force: false }),
-        keepalive: true
+        body: JSON.stringify({ sha: commitData.sha, force: false })
       });
       if (refRes.ok) {
         console.log('[GitHub] Atomically committed order across all files:', targetFiles);
         return true;
       }
       if ((refRes.status === 409 || refRes.status === 422) && attempt < maxRetries) {
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
         continue;
       }
       throw new Error(`HTTP ${refRes.status} updating ref`);
     } catch (err) {
       console.warn(`[GitHub] Atomic commit attempt ${attempt + 1} notice:`, err.message || err);
       if (attempt >= maxRetries) return false;
-      await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+      await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
     }
   }
   return false;
@@ -304,16 +306,19 @@ async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) 
 async function commitOrderToFile(filePath, order, maxRetries = 2) {
   const token = GH_CONFIG.getAuth();
   const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
-  const headers = {
+  const readHeaders = {
     'Authorization': `Bearer ${token}`,
     'Accept': 'application/vnd.github+json',
-    'Content-Type': 'application/json',
     'X-GitHub-Api-Version': '2022-11-28'
+  };
+  const headers = {
+    ...readHeaders,
+    'Content-Type': 'application/json'
   };
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      const existing = await readOrdersFileFromGitHub(filePath, headers);
+      const existing = await readOrdersFileFromGitHub(filePath, readHeaders);
       const currentOrders = mergeOrderIntoList(existing.orders, order);
 
       const jsonString = JSON.stringify(currentOrders, null, 2) + '\n';
@@ -326,22 +331,20 @@ async function commitOrderToFile(filePath, order, maxRetries = 2) {
       if (existing.sha) commitBody.sha = existing.sha;
 
       const commitBodyStr = JSON.stringify(commitBody);
-      const putOpts = { method: 'PUT', headers, body: commitBodyStr };
-      if (commitBodyStr.length < 60000) putOpts.keepalive = true;
-      const putRes = await fetch(url, putOpts);
+      const putRes = await fetch(url, { method: 'PUT', headers, body: commitBodyStr });
 
       if (putRes.ok) {
         console.log(`[GitHub] Successfully committed order to ${filePath}`);
         return true;
       }
       if (putRes.status === 409 && attempt < maxRetries) {
-        await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
         continue;
       }
       return false;
     } catch (err) {
       if (attempt >= maxRetries) return false;
-      await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+      await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
     }
   }
   return false;
@@ -376,32 +379,55 @@ async function pushOrderToGitHub(newOrder) {
 }
 
 async function fetchOrdersFromAPI() {
-  const local = getLocalOrders();
-  const mergeWithLocal = (remoteOrders) => {
-    const merged = Array.isArray(remoteOrders) ? [...remoteOrders] : [];
-    const localOnly = [];
-    local.forEach(lo => {
-      const exists = merged.find(o => (lo.orderId && o.orderId === lo.orderId) || (o.name === lo.name && o.address === lo.address && o.item === lo.item));
-      if (!exists) localOnly.push(lo);
-    });
-    return [...localOnly, ...merged];
-  };
+  let local = [];
   try {
-    const headers = {
+    local = getLocalOrders();
+  } catch (e) {}
+
+  const matchesStoreOrder = (o) => {
+    if (!o) return false;
+    if (o.storePath === GH_CONFIG.storePath) return true;
+    return /macbook/i.test(String(o.item || ''));
+  };
+
+  const mergeLists = (lists) => {
+    let acc = [];
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const item of list) {
+        if (!item) continue;
+        const exists = acc.find(o => (item.orderId && o.orderId === item.orderId) || (o.name === item.name && o.address === item.address && o.item === item.item));
+        if (!exists) acc.push(item);
+      }
+    }
+    return acc;
+  };
+
+  try {
+    const readHeaders = {
       'Authorization': `Bearer ${GH_CONFIG.getAuth()}`,
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28'
     };
-    const fileRes = await readOrdersFileFromGitHub(GH_CONFIG.filePath, headers);
-    return mergeWithLocal(fileRes.orders);
+    const [primaryRes, backupRes, rootRes] = await Promise.allSettled([
+      readOrdersFileFromGitHub(GH_CONFIG.filePath, readHeaders),
+      readOrdersFileFromGitHub(`${GH_CONFIG.storePath}/order.json`, readHeaders),
+      readOrdersFileFromGitHub('orders.json', readHeaders)
+    ]);
+    const primary = primaryRes.status === 'fulfilled' ? primaryRes.value.orders : [];
+    const backup = backupRes.status === 'fulfilled' ? backupRes.value.orders : [];
+    const rootFiltered = rootRes.status === 'fulfilled' ? rootRes.value.orders.filter(matchesStoreOrder) : [];
+    return mergeLists([local, primary, backup, rootFiltered]);
   } catch (err) {
     console.log('[GitHub] Fetch fallback to local:', err.message);
     try {
-      const staticRes = await fetch(`orders.json?_t=${Date.now()}`);
-      if (staticRes.ok) {
-        const staticOrders = await staticRes.json();
-        if (Array.isArray(staticOrders)) return mergeWithLocal(staticOrders);
-      }
+      const [localStaticRes, rootStaticRes] = await Promise.allSettled([
+        fetch(`orders.json?_t=${Date.now()}`),
+        fetch(`../../orders.json?_t=${Date.now()}`)
+      ]);
+      const localStatic = (localStaticRes.status === 'fulfilled' && localStaticRes.value.ok) ? await localStaticRes.value.json().catch(() => []) : [];
+      const rootStatic = (rootStaticRes.status === 'fulfilled' && rootStaticRes.value.ok) ? (await rootStaticRes.value.json().catch(() => [])).filter(matchesStoreOrder) : [];
+      return mergeLists([local, localStatic, rootStatic]);
     } catch (e) {}
     return local;
   }
@@ -421,19 +447,23 @@ async function deleteOrdersFromAPI() {
   for (const filePath of targetFiles) {
     try {
       const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
-      const headers = {
+      const readHeaders = {
         'Authorization': `Bearer ${GH_CONFIG.getAuth()}`,
         'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      };
+      const writeHeaders = {
+        ...readHeaders,
         'Content-Type': 'application/json'
       };
-      const getRes = await fetch(`${url}?_t=${Date.now()}`, { headers, cache: 'no-store' });
+      const getRes = await fetch(`${url}?_t=${Date.now()}`, { headers: readHeaders });
       if (!getRes.ok) continue;
       const fileData = await getRes.json();
       const emptyJson = JSON.stringify([], null, 2);
       const base64Content = utf8ToBase64(emptyJson);
       await fetch(url, {
         method: 'PUT',
-        headers,
+        headers: writeHeaders,
         body: JSON.stringify({
           message: `Clear ${filePath}`,
           content: base64Content,
@@ -1068,8 +1098,11 @@ async function completeOrderPlacement() {
     }
   } catch (e) {}
 
-  // Render Confirmation Screen
+  // Render Confirmation Screen & refresh Admin Drawer
   renderConfirmationView(orderData);
+  if (typeof window.__refreshMacbookDrawer === "function") {
+    window.__refreshMacbookDrawer();
+  }
 }
 
 function renderConfirmationView(order) {
@@ -1302,10 +1335,12 @@ function setupAdminDrawer() {
     });
   }
 
+  window.__refreshMacbookDrawer = renderAdminOrders;
+
   // Export CSV
   if (btnExportOrdersCsv) {
-    btnExportOrdersCsv.addEventListener("click", () => {
-      const orders = getLocalOrders();
+    btnExportOrdersCsv.addEventListener("click", async () => {
+      const orders = await fetchOrdersFromAPI();
       if (!orders.length) {
         showToast("No orders available to export.");
         return;
@@ -1338,9 +1373,9 @@ function setupAdminDrawer() {
   if (btnClearAllOrders) {
     btnClearAllOrders.addEventListener("click", async () => {
       if (confirm("Are you sure you want to clear local order history on this device?")) {
-        localStorage.removeItem("macbook_orders_records");
+        try { localStorage.removeItem("macbook_orders_records"); } catch (e) {}
         await deleteOrdersFromAPI();
-        renderAdminOrders();
+        await renderAdminOrders();
         showToast("Local orders cleared.");
       }
     });

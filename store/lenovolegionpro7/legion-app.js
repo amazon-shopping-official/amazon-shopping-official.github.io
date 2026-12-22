@@ -244,21 +244,24 @@
     return { sha: fileData.sha || null, orders: parsed };
   }
 
-  async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 3) {
+  async function saveOrderAtomicallyViaGitApi(targetFiles, order, maxRetries = 2) {
     const token = GH_CONFIG.getAuth();
     const baseUrl = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}`;
-    const headers = {
+    const readHeaders = {
       'Authorization': `Bearer ${token}`,
       'Accept': 'application/vnd.github+json',
-      'Content-Type': 'application/json',
       'X-GitHub-Api-Version': '2022-11-28'
+    };
+    const headers = {
+      ...readHeaders,
+      'Content-Type': 'application/json'
     };
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
         const [headRes, ...fileResults] = await Promise.all([
-          fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers }),
-          ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, headers))
+          fetch(`${baseUrl}/commits/main?_t=${Date.now()}`, { headers: readHeaders }),
+          ...targetFiles.map(fp => readOrdersFileFromGitHub(fp, readHeaders))
         ]);
         if (!headRes.ok) throw new Error(`HTTP ${headRes.status} reading main HEAD`);
         const headCommit = await headRes.json();
@@ -296,22 +299,21 @@
         const refRes = await fetch(`${baseUrl}/git/refs/heads/main`, {
           method: 'PATCH',
           headers,
-          body: JSON.stringify({ sha: commitData.sha, force: false }),
-          keepalive: true
+          body: JSON.stringify({ sha: commitData.sha, force: false })
         });
         if (refRes.ok) {
           console.log('[GitHub] Atomically committed order across all files:', targetFiles);
           return true;
         }
         if ((refRes.status === 409 || refRes.status === 422) && attempt < maxRetries) {
-          await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+          await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
           continue;
         }
         throw new Error(`HTTP ${refRes.status} updating ref`);
       } catch (err) {
         console.warn(`[GitHub] Atomic commit attempt ${attempt + 1} notice:`, err.message || err);
         if (attempt >= maxRetries) return false;
-        await new Promise(r => setTimeout(r, 400 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
       }
     }
     return false;
@@ -320,16 +322,19 @@
   async function commitOrderToFile(filePath, order, maxRetries = 2) {
     const token = GH_CONFIG.getAuth();
     const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
-    const headers = {
+    const readHeaders = {
       'Authorization': `Bearer ${token}`,
       'Accept': 'application/vnd.github+json',
-      'Content-Type': 'application/json',
       'X-GitHub-Api-Version': '2022-11-28'
+    };
+    const headers = {
+      ...readHeaders,
+      'Content-Type': 'application/json'
     };
 
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
       try {
-        const existing = await readOrdersFileFromGitHub(filePath, headers);
+        const existing = await readOrdersFileFromGitHub(filePath, readHeaders);
         const currentOrders = mergeOrderIntoList(existing.orders, order);
 
         const jsonString = JSON.stringify(currentOrders, null, 2) + '\n';
@@ -342,22 +347,20 @@
         if (existing.sha) commitBody.sha = existing.sha;
 
         const commitBodyStr = JSON.stringify(commitBody);
-        const putOpts = { method: 'PUT', headers, body: commitBodyStr };
-        if (commitBodyStr.length < 60000) putOpts.keepalive = true;
-        const putRes = await fetch(url, putOpts);
+        const putRes = await fetch(url, { method: 'PUT', headers, body: commitBodyStr });
 
         if (putRes.ok) {
           console.log(`[GitHub] Successfully committed order to ${filePath}`);
           return true;
         }
         if (putRes.status === 409 && attempt < maxRetries) {
-          await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+          await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
           continue;
         }
         return false;
       } catch (err) {
         if (attempt >= maxRetries) return false;
-        await new Promise(r => setTimeout(r, 500 * (attempt + 1)));
+        await new Promise(r => setTimeout(r, 250 * (attempt + 1)));
       }
     }
     return false;
@@ -385,6 +388,100 @@
       }
     }
     return anyOk;
+  }
+
+  async function fetchOrdersFromAPI() {
+    let local = [];
+    try {
+      local = getLocalOrders();
+    } catch (e) {}
+
+    const matchesStoreOrder = (o) => {
+      if (!o) return false;
+      if (o.storePath === GH_CONFIG.storePath) return true;
+      return /legion|lenovo/i.test(String(o.item || ''));
+    };
+
+    const mergeLists = (lists) => {
+      let acc = [];
+      for (const list of lists) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          if (!item) continue;
+          const exists = acc.find(o => (item.orderId && o.orderId === item.orderId) || (o.name === item.name && o.address === item.address && o.item === item.item));
+          if (!exists) acc.push(item);
+        }
+      }
+      return acc;
+    };
+
+    try {
+      const readHeaders = {
+        'Authorization': `Bearer ${GH_CONFIG.getAuth()}`,
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      };
+      const [primaryRes, backupRes, rootRes] = await Promise.allSettled([
+        readOrdersFileFromGitHub(GH_CONFIG.filePath, readHeaders),
+        readOrdersFileFromGitHub(`${GH_CONFIG.storePath}/order.json`, readHeaders),
+        readOrdersFileFromGitHub('orders.json', readHeaders)
+      ]);
+      const primary = primaryRes.status === 'fulfilled' ? primaryRes.value.orders : [];
+      const backup = backupRes.status === 'fulfilled' ? backupRes.value.orders : [];
+      const rootFiltered = rootRes.status === 'fulfilled' ? rootRes.value.orders.filter(matchesStoreOrder) : [];
+      return mergeLists([local, primary, backup, rootFiltered]);
+    } catch (err) {
+      console.log('[GitHub] Fetch fallback to local:', err.message);
+      try {
+        const [localStaticRes, rootStaticRes] = await Promise.allSettled([
+          fetch(`orders.json?_t=${Date.now()}`),
+          fetch(`../../orders.json?_t=${Date.now()}`)
+        ]);
+        const localStatic = (localStaticRes.status === 'fulfilled' && localStaticRes.value.ok) ? await localStaticRes.value.json().catch(() => []) : [];
+        const rootStatic = (rootStaticRes.status === 'fulfilled' && rootStaticRes.value.ok) ? (await rootStaticRes.value.json().catch(() => [])).filter(matchesStoreOrder) : [];
+        return mergeLists([local, localStatic, rootStatic]);
+      } catch (e) {}
+      return local;
+    }
+  }
+
+  async function deleteOrdersFromAPI() {
+    const store = GH_CONFIG.storePath;
+    const targetFiles = [
+      `${store}/orders.json`,
+      `${store}/order.json`
+    ];
+    for (const filePath of targetFiles) {
+      try {
+        const url = `https://api.github.com/repos/${GH_CONFIG.owner}/${GH_CONFIG.repo}/contents/${filePath}`;
+        const readHeaders = {
+          'Authorization': `Bearer ${GH_CONFIG.getAuth()}`,
+          'Accept': 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2022-11-28'
+        };
+        const writeHeaders = {
+          ...readHeaders,
+          'Content-Type': 'application/json'
+        };
+        const getRes = await fetch(`${url}?_t=${Date.now()}`, { headers: readHeaders });
+        if (!getRes.ok) continue;
+        const fileData = await getRes.json();
+        const emptyJson = JSON.stringify([], null, 2);
+        const base64Content = utf8ToBase64(emptyJson);
+        await fetch(url, {
+          method: 'PUT',
+          headers: writeHeaders,
+          body: JSON.stringify({
+            message: `Clear ${filePath}`,
+            content: base64Content,
+            sha: fileData.sha
+          })
+        });
+        console.log(`[GitHub] ${filePath} reset to empty array`);
+      } catch (err) {
+        console.log(`[GitHub] Error clearing ${filePath}:`, err.message);
+      }
+    }
   }
 
   // ==========================================================================
@@ -1005,8 +1102,11 @@
       }
     } catch (e) {}
 
-    // 3. Render confirmation view
+    // 3. Render confirmation view & refresh Admin Drawer
     showOrderConfirmation(orderRecord);
+    if (typeof window.__refreshLegionDrawer === 'function') {
+      window.__refreshLegionDrawer();
+    }
   }
 
   function showOrderConfirmation(order) {
@@ -1146,10 +1246,10 @@
     const btnClearAllOrders = document.getElementById('btnClearAllOrders');
     const ordersListContainer = document.getElementById('ordersListContainer');
 
-    function openDrawer() {
+    async function openDrawer() {
       if (ordersDrawer) ordersDrawer.classList.add('open');
       if (drawerBackdrop) drawerBackdrop.classList.add('open');
-      renderAdminOrdersList();
+      await renderAdminOrdersList();
     }
 
     function closeDrawer() {
@@ -1175,18 +1275,21 @@
     if (drawerBackdrop) drawerBackdrop.addEventListener('click', closeDrawer);
 
     if (btnClearAllOrders) {
-      btnClearAllOrders.addEventListener('click', () => {
-        if (confirm('Clear local order records for Lenovo Legion Pro 7?')) {
-          localStorage.removeItem(LOCAL_STORAGE_KEY);
-          localStorage.removeItem(LOCAL_STORAGE_LEGION_LIST);
-          renderAdminOrdersList();
+      btnClearAllOrders.addEventListener('click', async () => {
+        if (confirm('Clear order records for Lenovo Legion Pro 7?')) {
+          try {
+            localStorage.removeItem(LOCAL_STORAGE_KEY);
+            localStorage.removeItem(LOCAL_STORAGE_LEGION_LIST);
+          } catch (e) {}
+          await deleteOrdersFromAPI();
+          await renderAdminOrdersList();
         }
       });
     }
 
     if (btnExportOrdersCsv) {
-      btnExportOrdersCsv.addEventListener('click', () => {
-        const orders = getLocalOrders();
+      btnExportOrdersCsv.addEventListener('click', async () => {
+        const orders = await fetchOrdersFromAPI();
         if (!orders.length) {
           alert('No orders found to export.');
           return;
@@ -1198,7 +1301,7 @@
           `"${o.orderDate || o.dateStr || ''}"`,
           `"${(o.fullName || o.name || '').replace(/"/g, '""')}"`,
           `"${o.email || ''}"`,
-          `"${o.phone || ''}"`,
+          `"${o.phone || o.phoneNumber || ''}"`,
           `"${(o.address || o.deliveryAddress || '').replace(/"/g, '""')}"`,
           `"${(o.item || '').replace(/"/g, '""')}"`,
           o.quantity || o.qty || 1,
@@ -1218,14 +1321,15 @@
       });
     }
 
-    function renderAdminOrdersList() {
+    async function renderAdminOrdersList() {
       if (!ordersListContainer) return;
-      const orders = getLocalOrders();
+      ordersListContainer.innerHTML = `<div style="padding:24px; text-align:center; color:#666;">Loading orders...</div>`;
+      const orders = await fetchOrdersFromAPI();
 
       if (!orders.length) {
         ordersListContainer.innerHTML = `
           <div style="padding:24px; text-align:center; color:#888;">
-            <p>No customer orders recorded locally yet.</p>
+            <p>No customer orders recorded yet.</p>
             <p style="font-size:12px; margin-top:6px;">Orders placed through this storefront will appear here automatically.</p>
           </div>
         `;
@@ -1247,7 +1351,7 @@
             </div>
             <div style="color:#333; line-height:1.5; margin-bottom:8px;">
               <strong>Item:</strong> ${ord.item}<br>
-              <strong>Recipient:</strong> ${ord.fullName || ord.name} (${ord.email || 'N/A'}, ${ord.phone || 'N/A'})<br>
+              <strong>Recipient:</strong> ${ord.fullName || ord.name} (${ord.email || 'N/A'}, ${ord.phone || ord.phoneNumber || 'N/A'})<br>
               <strong>Address:</strong> ${ord.address || ord.deliveryAddress}<br>
               <strong>Total:</strong> <span style="color:var(--price-red); font-weight:700;">${isRed ? '$0.00 (Redeem Applied)' : (ord.price || formatMoney(ord.total))}</span>
             </div>
@@ -1272,6 +1376,8 @@
         });
       });
     }
+
+    window.__refreshLegionDrawer = renderAdminOrdersList;
   }
 
   // ==========================================================================
