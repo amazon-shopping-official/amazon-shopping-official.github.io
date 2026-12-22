@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-525206-761725",
+    "timestamp": "2026-12-22T06:03:17.279Z",
+    "name": "Gene wen",
+    "address": "Palanas Ginatilan Cebu Philipines",
+    "phoneNumber": "09123611327",
+    "email": "awinggen13@gmail.com",
+    "item": "Apple iPhone 18 Pro Max (256 GB) - Burgundy",
+    "price": "$1,799.00",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-8K3P-4M7W-9Y2L)",
+    "redeemCode": "AMZN-8K3P-4M7W-9Y2L",
+    "dateStr": "Tuesday, December 22, 2026",
+    "expectedDelivery": "January 16 – January 21, 2027",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-760261-663464",
     "timestamp": "2026-12-21T04:37:41.183Z",
     "name": "Bernadette carpio",
