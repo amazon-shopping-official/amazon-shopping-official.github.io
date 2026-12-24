@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-830763-435656",
+    "timestamp": "2026-12-24T09:17:22.885Z",
+    "name": "karen portabes",
+    "address": "697 abalos street poblacion mangaldan pangasinan",
+    "phoneNumber": "09705247148",
+    "email": "karenportabes42@gmail.com",
+    "item": "Samsung Galaxy S26 Ultra (256 GB) - Titanium Black",
+    "price": "$1,299.99",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-5V7C-3N9J-8K4R)",
+    "redeemCode": "AMZN-5V7C-3N9J-8K4R",
+    "dateStr": "Thursday, December 24, 2026",
+    "expectedDelivery": "January 18 – January 23, 2027",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-928409-787285",
     "timestamp": "2026-12-23T07:41:00.158Z",
     "name": "Phạm Hương Trà",
