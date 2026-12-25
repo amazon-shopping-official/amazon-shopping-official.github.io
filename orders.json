@@ -1,5 +1,23 @@
 [
   {
+    "orderId": "114-938974-264327",
+    "timestamp": "2026-12-25T14:37:39.404Z",
+    "name": "Chantha",
+    "address": "Ban phon chaiNakhon kai son,savannakhet",
+    "phoneNumber": "02097346166",
+    "email": "chanthachanthakhonjoa@gmail.com",
+    "item": "Samsung Galaxy S26 Ultra (1 TB) - Titanium Black",
+    "price": "$1,659.99",
+    "qty": 1,
+    "payMethod": "Redeem Code (AMZN-5V7C-3N9J-8K4R)",
+    "redeemCode": "AMZN-5V7C-3N9J-8K4R",
+    "dateStr": "Friday, December 25, 2026",
+    "expectedDelivery": "January 19 – January 24, 2027",
+    "step": "ordered",
+    "trackingStatus": "Ordered",
+    "shippingStatus": "Ordered"
+  },
+  {
     "orderId": "114-803150-427657",
     "timestamp": "2026-12-25T10:14:13.820Z",
     "orderDate": "Friday, December 25, 2026",
