@@ -263,8 +263,8 @@ function getOrderLifecycleStep(ord, now = new Date()) {
     return 'in_transit';
   }
 
-  // 2. Specific downstream custom milestones (out_for_delivery, delivered)
-  if (ord.step === 'out_for_delivery' || ord.step === 'delivered') {
+  // 2. Specific explicit milestones (dispatched, out_for_delivery, delivered)
+  if (ord.step === 'dispatched' || ord.step === 'out_for_delivery' || ord.step === 'delivered') {
     return ord.step;
   }
   if (ord.step === 'in_transit' && ord.shippingUpdate) {
@@ -347,7 +347,8 @@ function mergeOrderFields(existing, incoming, index) {
   for (const [k, v] of Object.entries(incoming || {})) {
     if (v !== undefined && v !== null && v !== '') {
       if (k === 'step') {
-        if (!merged.shippingUpdate && (v === 'delivered' || v === 'out_for_delivery' || (v === 'in_transit' && incoming.shippingUpdate))) {
+        const isTerminal = merged.step === 'delivered' || merged.step === 'out_for_delivery';
+        if (!merged.shippingUpdate && (v === 'delivered' || v === 'out_for_delivery' || (v === 'dispatched' && !isTerminal) || (v === 'in_transit' && incoming.shippingUpdate))) {
           merged.step = v;
         }
       } else if (!merged[k]) {

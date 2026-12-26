@@ -35,9 +35,9 @@
     "seller": "Apple Official Store on Amazon",
     "storePath": "store/macbookpro16",
     "image": "../../images/macbook/macbook-pro-16-space-black.jpg?v=20260930_crop",
-    "step": "ordered",
-    "trackingStatus": "Ordered",
-    "shippingStatus": "Ordered"
+    "step": "dispatched",
+    "trackingStatus": "Dispatched",
+    "shippingStatus": "Dispatched"
   },
   {
     "orderId": "114-560466-821616",
