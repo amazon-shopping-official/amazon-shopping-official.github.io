@@ -170,26 +170,48 @@ function resolveProductDetails(itemTitle = '') {
   };
 }
 
+const PORT_MILESTONE_INFO = [
+  {
+    match: 'capetown',
+    detail: 'Package arrived at Capetown Port and cleared port logistics inspection.',
+    routeSubtitle: 'Package has arrived at Capetown Port and is undergoing logistics transfer.',
+    location: 'Capetown Port Gateway • Hub 4'
+  },
+  {
+    match: 'singapore',
+    detail: 'Package arrived at Singapore Port and cleared port logistics inspection.',
+    routeSubtitle: 'Package has arrived at Singapore Port and is undergoing logistics transfer.',
+    location: 'Singapore Port Gateway • Hub 4'
+  },
+  {
+    match: 'manila',
+    detail: 'Package arrived at Manila Port and is undergoing customs duty clearance.',
+    routeSubtitle: 'Package has arrived at Manila Port and is awaiting customs duty clearance.',
+    location: 'Manila Port Customs Gateway • Port Area, Manila'
+  }
+];
+
+function resolvePortMilestoneInfo(customUpdate) {
+  if (!customUpdate) return null;
+  const lower = customUpdate.toLowerCase();
+  const matched = PORT_MILESTONE_INFO.find(entry => lower.includes(entry.match));
+  if (matched) return matched;
+  return {
+    detail: `Package arrived at ${customUpdate} and cleared logistics inspection.`,
+    routeSubtitle: 'Package is undergoing regional logistics transfer at transit port.',
+    location: `${customUpdate} Gateway • Hub 4`
+  };
+}
+
 // Generate Dynamic Milestone Updates for an Order (No dates shown as requested)
 function generateTrackingMilestones(order, currentStep = 'dispatched') {
   const customerCity = (order.address || '').split(',').slice(-2, -1)[0]?.trim() || (order.address || '').split(' ').slice(-2)[0] || 'Destination Facility';
   const customUpdate = order?.shippingUpdate;
-  const isCapetown = customUpdate && customUpdate.toLowerCase().includes('capetown');
-  const isSingapore = customUpdate && customUpdate.toLowerCase().includes('singapore');
+  const portInfo = resolvePortMilestoneInfo(customUpdate);
 
   const inTransitTitle = customUpdate || 'In Transit & Customs Cleared';
-  const inTransitDetail = customUpdate
-    ? (isCapetown
-        ? 'Package arrived at Capetown Port and cleared port logistics inspection.'
-        : (isSingapore
-            ? 'Package arrived at Singapore Port and cleared port logistics inspection.'
-            : `Package arrived at ${customUpdate} and cleared logistics inspection.`))
-    : 'Package cleared customs and arrived at regional logistics hub.';
-  const inTransitLocation = isCapetown
-    ? 'Capetown Port Gateway • Hub 4'
-    : (isSingapore
-        ? 'Singapore Port Gateway • Hub 4'
-        : (customUpdate ? `${customUpdate} Gateway • Hub 4` : 'International Transit Gateway • Hub 4'));
+  const inTransitDetail = portInfo ? portInfo.detail : 'Package cleared customs and arrived at regional logistics hub.';
+  const inTransitLocation = portInfo ? portInfo.location : 'International Transit Gateway • Hub 4';
 
   const milestones = [
     {
@@ -814,13 +836,10 @@ function updateRouteVisual(stepId) {
   if (!headline || !subtitle) return;
 
   if (activeOrder?.shippingUpdate && (stepId === 'in_transit' || !stepId || stepId === activeOrder.step)) {
+    const portInfo = resolvePortMilestoneInfo(activeOrder.shippingUpdate);
     if (icon) icon.textContent = '⚓';
     headline.textContent = activeOrder.shippingUpdate;
-    subtitle.textContent = activeOrder.shippingUpdate.toLowerCase().includes('capetown')
-      ? 'Package has arrived at Capetown Port and is undergoing logistics transfer.'
-      : (activeOrder.shippingUpdate.toLowerCase().includes('singapore')
-          ? 'Package has arrived at Singapore Port and is undergoing logistics transfer.'
-          : 'Package is undergoing regional logistics transfer at transit port.');
+    subtitle.textContent = portInfo ? portInfo.routeSubtitle : 'Package is undergoing regional logistics transfer at transit port.';
     return;
   }
 
